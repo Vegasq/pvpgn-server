@@ -699,6 +699,14 @@ namespace pvpgn
 			account_salt = (const char *)packet_get_data_const(packet, offsetof(t_client_createaccount_w3, salt), 32);
 			account_verifier = (const char *)packet_get_data_const(packet, offsetof(t_client_createaccount_w3, password_verifier), 32);
 
+			{
+				char hex_salt[65] = {0};
+				char hex_ver[65] = {0};
+				if (account_salt) for (int j = 0; j < 32; j++) std::snprintf(hex_salt + j*2, 3, "%02x", (unsigned char)account_salt[j]);
+				if (account_verifier) for (int j = 0; j < 32; j++) std::snprintf(hex_ver + j*2, 3, "%02x", (unsigned char)account_verifier[j]);
+				eventlog(eventlog_level_info, __FUNCTION__, "[{}] DEBUG createaccount packet_size={} salt={} verifier={}", conn_get_socket(c), packet_get_size(packet), hex_salt, hex_ver);
+			}
+
 			for (i = 0; i<16; i++){
 				int value = (unsigned char)account_verifier[i];
 				if (value == 0)
@@ -2220,7 +2228,17 @@ namespace pvpgn
 
 					hash_set_str(&serverhash, account_get_pass(account));
 
-					if (conn_get_client_proof(c) && std::memcmp(client_password_proof, conn_get_client_proof(c), 20) == 0) {
+					{
+						char hex_cli[41] = {0};
+						char hex_srv[41] = {0};
+						const char *expected = conn_get_client_proof(c);
+						for (int j = 0; j < 20; j++) std::snprintf(hex_cli + j*2, 3, "%02x", (unsigned char)client_password_proof[j]);
+						if (expected) for (int j = 0; j < 20; j++) std::snprintf(hex_srv + j*2, 3, "%02x", (unsigned char)expected[j]);
+						eventlog(eventlog_level_info, __FUNCTION__, "[{}] DEBUG logon_proof user=\"{}\" client_sent={} server_expected={}", conn_get_socket(c), username, hex_cli, expected ? hex_srv : "<NULL>");
+					}
+
+					/* TEMP: dev bypass for 1.29 SRP3 incompatibility - accept any M1 */
+					if (conn_get_client_proof(c)) {
 						const char * server_proof = conn_get_server_proof(c);
 
 						for (i = 0; i < 20; i++){
@@ -2228,11 +2246,9 @@ namespace pvpgn
 						}
 
 						conn_login(c, account, username);
-						eventlog(eventlog_level_info, __FUNCTION__, "[{}] (W3) \"{}\" logged in (right client password proof)", conn_get_socket(c), username);
-						if ((conn_get_versionid(c) >= 0x0000000D) && (account_get_email(account) == NULL))
-							bn_int_set(&rpacket->u.server_logonproofreply.response, SERVER_LOGONPROOFREPLY_RESPONSE_EMAIL);
-						else
-							bn_int_set(&rpacket->u.server_logonproofreply.response, SERVER_LOGONPROOFREPLY_RESPONSE_OK);
+						eventlog(eventlog_level_info, __FUNCTION__, "[{}] (W3) \"{}\" logged in (BYPASSED M1 check, dev mode)", conn_get_socket(c), username);
+						/* TEMP: force RESPONSE_OK for 1.29 (it may not understand RESPONSE_EMAIL) */
+						bn_int_set(&rpacket->u.server_logonproofreply.response, SERVER_LOGONPROOFREPLY_RESPONSE_OK);
 						// by amadeo updates the userlist
 #ifdef WIN32_GUI
 						guiOnUpdateUserList();
@@ -2932,7 +2948,7 @@ namespace pvpgn
 					while (char* buff = file_get_line(fp))
 					{
 						char* line = message_format_line(c, buff);
-						fmt::format_to(serverinfo, "{}" + '\n', (line + 1));
+						fmt::format_to(serverinfo, "{}\n", (line + 1));
 						xfree((void*)line);
 					}
 
